@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ayuy Studio Photo Booth - Last Christmas (8 Pose)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: #1a1a1a;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+      min-height: 100vh;
+    }
+    h1 { font-size: 1.25rem; margin-bottom: 4px; text-align: center; }
+    .subtitle { font-size: 0.85rem; color: #bbb; margin-bottom: 14px; text-align: center; }
+    .camera-box {
+      position: relative;
+      width: 100%;
+      max-width: 360px;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 2px solid #444;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .bw-preview { filter: grayscale(100%) contrast(1.1); }
+    .overlay-countdown {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.35);
+      font-size: 3.5rem;
+      font-weight: 800;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .overlay-countdown.show { opacity: 1; }
+    .pose-hint {
+      margin-top: 10px;
+      padding: 8px 12px;
+      background: #2b2b2b;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      text-align: center;
+      max-width: 360px;
+      width: 100%;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 12px;
+      max-width: 360px;
+      width: 100%;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: #e63946; color: #fff; flex: 1; }
+    .btn-secondary { background: #3a3a3a; color: #fff; }
+    .btn-save { background: #2a9d8f; color: #fff; width: 100%; margin-top: 10px; }
+    .btn-outline { background: #263238; color: #fff; width: 100%; margin-top: 8px; border: 1px solid #546e7a; }
+    .btn-primary:disabled { background: #666; cursor: not-allowed; }
+    #result-area {
+      margin-top: 18px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      max-width: 300px;
+      width: 100%;
+    }
+    #strip-canvas {
+      width: 100%;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .note {
+      font-size: 0.78rem;
+      color: #aaa;
+      margin-top: 10px;
+      text-align: center;
+      max-width: 360px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Ayuy Studio Photo Booth</h1>
+  <p class="subtitle">Last Christmas • 8 Pose Strip</p>
+
+  <div class="camera-box">
+    <video id="video" class="bw-preview" autoplay playsinline muted></video>
+    <div id="countdown" class="overlay-countdown"></div>
+  </div>
+
+  <div id="pose-hint" class="pose-hint">
+    Siap? Tekan <b>Mulai 8 Foto</b> (tampilan hitam-putih aktif).
+  </div>
+
+  <div class="controls">
+    <button id="toggle-filter" class="btn-secondary" type="button">Filter: B&amp;W</button>
+    <button id="start-btn" class="btn-primary" type="button">Mulai 8 Foto</button>
+    <button id="reset-btn" class="btn-secondary" type="button">Ulang</button>
+  </div>
+
+  <div id="result-area">
+    <canvas id="strip-canvas"></canvas>
+    <button id="download-btn" class="btn-save" type="button">Simpan Photo Strip</button>
+    <button id="download-each-btn" class="btn-outline" type="button">Unduh 8 Foto Terpisah</button>
+  </div>
+
+  <p class="note">
+    Pastikan izin kamera diaktifkan di browser (HTTPS). Semua foto diproses langsung di HP kamu.
+  </p>
+
+  <canvas id="capture-canvas" style="display:none;"></canvas>
+
+  <script>
+    const video = document.getElementById('video');
+    const countdownEl = document.getElementById('countdown');
+    const poseHintEl = document.getElementById('pose-hint');
+    const startBtn = document.getElementById('start-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const toggleFilterBtn = document.getElementById('toggle-filter');
+    const resultArea = document.getElementById('result-area');
+    const stripCanvas = document.getElementById('strip-canvas');
+    const captureCanvas = document.getElementById('capture-canvas');
+    const downloadBtn = document.getElementById('download-btn');
+    const downloadEachBtn = document.getElementById('download-each-btn');
+
+    const poses = [
+      '1/8 • "Once": acungkan 1 jari di depan kamera',
+      '2/8 • "Twice": pose malu-malu / tutup sebagian muka',
+      '3/8 • "I got this": pose stop ke kamera / ke samping',
+      '4/8 • "My eye": bentuk kacamata pakai tangan',
+      '5/8 • "Tell me baby": pose bisik-bisik ke samping',
+      '6/8 • Tunjuk diri sendiri',
+      '7/8 • Gaya bebas!',
+      '8/8 • Penutup: tangan salam / terima kasih'
+    ];
+
+    let isBW = true;
+    let isRunning = false;
+    let sessionId = 0;
+    let photos = [];
+    let activeStream = null;
+
+    function stopStream() {
+      if (activeStream) {
+        activeStream.getTracks().forEach(t => t.stop());
+        activeStream = null;
+      }
+    }
+
+    async function initCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        poseHintEl.innerHTML = 'Browser tidak mendukung kamera atau belum memakai HTTPS.';
+        return;
+      }
+      stopStream();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        activeStream = stream;
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      } catch (err) {
+        const name = err && err.name ? err.name : 'Error';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          poseHintEl.innerHTML = 'Izin kamera ditolak. Aktifkan di pengaturan situs browser lalu muat ulang.';
+        } else {
+          poseHintEl.innerHTML = `Kamera gagal dibuka (${name}). Coba tutup aplikasi lain yang memakai kamera.`;
+        }
+      }
+    }
+
+    toggleFilterBtn.addEventListener('click', () => {
+      isBW = !isBW;
+      video.classList.toggle('bw-preview', isBW);
+      toggleFilterBtn.textContent = isBW ? 'Filter: B&W' : 'Filter: Warna';
+    });
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function runCountdown(seconds, currentSession) {
+      countdownEl.classList.add('show');
+      try {
+        for (let i = seconds; i > 0; i--) {
+          if (currentSession !== sessionId) return false;
+          countdownEl.textContent = i;
+          await sleep(800);
+        }
+        if (currentSession !== sessionId) return false;
+        countdownEl.textContent = '📸';
+        await sleep(200);
+        return currentSession === sessionId;
+      } finally {
+        countdownEl.classList.remove('show');
+      }
+    }
+
+    function takePhoto() {
+      if (!video.srcObject || video.readyState < 2) {
+        throw new Error('Kamera belum siap.');
+      }
+      const srcW = video.videoWidth || 640;
+      const srcH = video.videoHeight || 480;
+      const targetAspect = 4 / 3;
+      let sx = 0, sy = 0, sw = srcW, sh = srcH;
+
+      if (srcW / srcH > targetAspect) {
+        sw = Math.round(srcH * targetAspect);
+        sx = Math.round((srcW - sw) / 2);
+      } else {
+        sh = Math.round(srcW / targetAspect);
+        sy = Math.round((srcH - sh) / 2);
+      }
+
+      const w = 640;
+      const h = 480;
+      captureCanvas.width = w;
+      captureCanvas.height = h;
+      const ctx = captureCanvas.getContext('2d');
+
+      ctx.save();
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      if (isBW) {
+        ctx.filter = 'grayscale(100%) contrast(1.1)';
+      }
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+      ctx.restore();
+
+      photos.push(captureCanvas.toDataURL('image/jpeg', 0.92));
+    }
+
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Gagal memuat frame foto.'));
+        img.src = src;
+      });
+    }
+
+    async function buildStrip() {
+      const photoW = 480;
+      const photoH = 360;
+      const gap = 14;
+      const pad = 24;
+      const headerH = 44;
+      const footerH = 60;
+
+      stripCanvas.width = photoW + pad * 2;
+      stripCanvas.height = headerH + photoH * photos.length + gap * Math.max(0, photos.length - 1) + footerH;
+
+      const ctx = stripCanvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, stripCanvas.width, stripCanvas.height);
+
+      ctx.fillStyle = '#222';
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Last Christmas • 8 Pose', stripCanvas.width / 2, 30);
+
+      for (let i = 0; i < photos.length; i++) {
+        const img = await loadImage(photos[i]);
+        const y = headerH + i * (photoH + gap);
+        ctx.drawImage(img, pad, y, photoW, photoH);
+      }
+
+      ctx.fillStyle = '#555';
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillText('Ayuy Studio Photo Booth', stripCanvas.width / 2, stripCanvas.height - 24);
+
+      resultArea.style.display = 'flex';
+    }
+
+    startBtn.addEventListener('click', async () => {
+      if (isRunning) return;
+      const currentSession = ++sessionId;
+      isRunning = true;
+      startBtn.disabled = true;
+      photos = [];
+      resultArea.style.display = 'none';
+
+      try {
+        if (!video.srcObject || video.readyState < 2) {
+          await initCamera();
+        }
+        for (let i = 0; i < poses.length; i++) {
+          if (currentSession !== sessionId) return;
+          poseHintEl.innerHTML = `<b>${poses[i]}</b>`;
+          const ok = await runCountdown(3, currentSession);
+          if (!ok) return;
+          takePhoto();
+          await sleep(400);
+        }
+
+        if (currentSession !== sessionId) return;
+        poseHintEl.innerHTML = 'Selesai! Ini hasil 8 foto kamu ✨';
+        await buildStrip();
+      } catch (err) {
+        if (currentSession === sessionId) {
+          poseHintEl.innerHTML = `Terjadi kendala: ${err.message || 'Gagal memproses foto.'}`;
+        }
+      } finally {
+        if (currentSession === sessionId) {
+          isRunning = false;
+          startBtn.disabled = false;
+        }
+      }
+    });
+
+    resetBtn.addEventListener('click', () => {
+      sessionId++;
+      isRunning = false;
+      startBtn.disabled = false;
+      photos = [];
+      countdownEl.classList.remove('show');
+      resultArea.style.display = 'none';
+      poseHintEl.innerHTML = 'Siap? Tekan <b>Mulai 8 Foto</b> (tampilan hitam-putih aktif).';
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'ayuy-photobooth-last-christmas.png';
+      link.href = stripCanvas.toDataURL('image/png');
+      link.click();
+    });
+
+    downloadEachBtn.addEventListener('click', async () => {
+      for (let i = 0; i < photos.length; i++) {
+        const link = document.createElement('a');
+        link.download = `last-christmas-pose-${i + 1}.jpg`;
+        link.href = photos[i];
+        link.click();
+        await sleep(250);
+      }
+    });
+
+    window.addEventListener('pagehide', stopStream);
+    initCamera();
+  </script>
+</body>
+</html>
